@@ -299,6 +299,35 @@ export const toSaved = (state: QueueState, savedAt: number): SavedQueue | undefi
   return { savedAt, items, removedIds: droppedIds(state), paused: state.gate.paused }
 }
 
+// /clear and its aliases: the commands that end the conversation and go on in a new one.
+const CLEAR_COMMANDS = ['clear', 'reset', 'new']
+
+// The /clear the queue itself was running when the session ended, if that is what ended it. The session ends before
+// the command resolves, so the saved copy still holds it mid-send. One flagged as possibly sent is from an earlier
+// session, so it is not the one that just ran.
+const ownClear = (saved: SavedQueue): QueueItem | undefined =>
+  saved.items.find(
+    x =>
+      x.status === 'sending' &&
+      x.maybeSent !== true &&
+      x.kind === 'command' &&
+      CLEAR_COMMANDS.includes(splitCommand(x.text).command),
+  )
+
+// The queue as the /clear it sent itself leaves it, or undefined when something else ended the session. That /clear
+// has run, so it goes, and the messages after it were queued for the new conversation: no new pause holds them. A
+// pause already set (a Send now while paused) stays.
+export const continuedState = (saved: SavedQueue): QueueState | undefined => {
+  const own = ownClear(saved)
+  if (own === undefined) return undefined
+
+  return {
+    items: saved.items.filter(x => x.status !== 'sent' && x.id !== own.id),
+    gate: { mainTurn: 'idle', backgroundTasks: [], awaitingStop: false, paused: saved.paused },
+    removedIds: saved.removedIds ?? [],
+  }
+}
+
 // The queue as a restart or a /clear leaves it, or undefined when nothing is queued. Nothing is mid-turn any more,
 // so the gate starts clear. A message that was mid-send may have reached Claude, so it is flagged. The queue waits
 // paused until the person resumes it: `restored`, or the `user` pause they chose.

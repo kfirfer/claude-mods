@@ -1,9 +1,9 @@
 {
   "name": "claude-mods",
   "owner": {
-    "name": "kraevski"
+    "name": "kfirfer"
   },
-  "description": "Claude Code mods by kraevski.",
+  "description": "Claude Code mods by kfirfer, forked from kraevski/claude-mods.",
   "plugins": [
     {
       "name": "queue",

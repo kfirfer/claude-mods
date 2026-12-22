@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { QueueItem, QueueState } from '../types'
-import { isStale, restoredState, toSaved } from '../hooks/queue'
+import { continuedState, isStale, restoredState, toSaved } from '../hooks/queue'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -395,4 +395,80 @@ test('a switch whose id never changes gives up after 5 tries, and a later fallba
   await $.command.run(queue('list'))
   await clock.advance(1000)
   expect(state.read()).toBeUndefined()
+})
+
+const command = (id: string, text: string, status: QueueItem['status'] = 'waiting'): QueueItem => ({
+  ...item(id, status),
+  text,
+  kind: 'command',
+})
+
+test('continuedState drops the /clear the queue sent and adds no pause, and declines any other end', () => {
+  const own = continuedState({ savedAt: 1, items: [command('c', '/clear', 'sending'), item('b')] })
+  expect(own?.items.map(x => x.id)).toEqual(['b'])
+  expect(own?.gate.paused).toBe(undefined)
+
+  const held = { savedAt: 1, items: [command('c', '/clear', 'sending'), item('b')], paused: 'user' as const }
+  expect(continuedState(held)?.gate.paused).toBe('user')
+
+  expect(continuedState({ savedAt: 1, items: [command('c', '/clear'), item('b')] })).toBeUndefined()
+  expect(continuedState({ savedAt: 1, items: [item('a', 'sending'), item('b')] })).toBeUndefined()
+  const flagged = { ...command('c', '/clear', 'sending'), maybeSent: true as const }
+  expect(continuedState({ savedAt: 1, items: [flagged, item('b')] })).toBeUndefined()
+})
+
+// Queues /clear and two messages behind it. The stubbed /clear ends the session as the engine does, before it resolves.
+const runOwnClear = async ($: Parameters<Parameters<typeof test>[1]>[0], on: On, sent: string[]) => {
+  const clock = mock.clock(on)
+  const state = memoryState(on)
+  const store = memoryStore(on)
+  const session = sessionId(on)
+  const cleared = { count: 0 }
+  answerPrompts(on, sent)
+  answerEngine(on)
+  on('command.list', () => ({ value: [{ name: 'clear', description: '' }] as never }))
+  on('command.run', { command: 'clear' }, async () => {
+    cleared.count += 1
+    await $.session.end(clearedOld)
+    state.put(undefined)
+    session.id = 'new'
+    return {}
+  })
+
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [shell] })
+  await $.command.run(queue('/clear'))
+  await $.command.run(queue('first'))
+  await $.command.run(queue('second'))
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
+  await settle(clock)
+  return { clock, state, store, cleared }
+}
+
+test('a /clear the queue sends itself runs once, and the messages behind it go on one per turn', async ($, on) => {
+  const sent: string[] = []
+  const { clock, state, store, cleared } = await runOwnClear($, on, sent)
+  expect(cleared.count).toBe(1)
+  expect(sent).toEqual([])
+
+  await clock.advance(1000)
+  await settle(clock)
+  expect(sent).toEqual(['first'])
+  expect(state.read()?.gate.paused).toBe(undefined)
+  expect(store.data.has('session:old')).toBe(false)
+
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
+  await settle(clock)
+  expect(sent).toEqual(['first', 'second'])
+  expect(cleared.count).toBe(1)
+})
+
+test('after its own /clear, a queue restored by a fallback still goes on when the timer runs', async ($, on) => {
+  const sent: string[] = []
+  const { clock, state } = await runOwnClear($, on, sent)
+  await $.command.run(queue('list'))
+  expect(state.read()?.items.map(x => x.text)).toEqual(['first', 'second'])
+
+  await clock.advance(1000)
+  await settle(clock)
+  expect(sent).toEqual(['first'])
 })

@@ -11,6 +11,7 @@ import {
   claimBatch,
   claimNow,
   clearQueued,
+  continuedState,
   droppedIds,
   dropItem,
   editItem,
@@ -144,7 +145,9 @@ let pendingSwitch: { from: string; isClear: boolean; tries: number } | undefined
 
 // Brings the queue saved under `key` into this session's queue, paused. Only an empty queue takes it, and a queue
 // that already holds messages leaves the saved copy alone. Resolves whether it restored.
-const restoreFrom = async ($: EngineInterface, key: string): Promise<boolean> => {
+// After a /clear the queue sent itself, the queue goes on instead of pausing: the messages behind it were meant for
+// the new conversation.
+const restoreFrom = async ($: EngineInterface, key: string, isClear = false): Promise<boolean> => {
   if ((await read($, queue)).items.length > 0) return false
 
   try {
@@ -155,7 +158,7 @@ const restoreFrom = async ($: EngineInterface, key: string): Promise<boolean> =>
       return false
     }
 
-    const restored = restoredState(saved)
+    const restored = (isClear ? continuedState(saved) : undefined) ?? restoredState(saved)
     if (restored === undefined) return false
 
     return await modify($, s => (s.items.length === 0 ? restored : undefined))
@@ -170,7 +173,11 @@ const restoreFrom = async ($: EngineInterface, key: string): Promise<boolean> =>
 // fallback that sees the old id just returns, so timers never pile up.
 const restoreAfterSwitch = async ($: EngineInterface, isTimer = false): Promise<void> => {
   const pending = pendingSwitch
-  if (pending === undefined) return
+  if (pending === undefined) {
+    // A fallback restored first. It may have been a submission that starts no turn, so no Stop would drain the queue.
+    if (isTimer) scheduleDrain($)
+    return
+  }
 
   const current = await $.session.id()
   if (current === pending.from) {
@@ -189,8 +196,11 @@ const restoreAfterSwitch = async ($: EngineInterface, isTimer = false): Promise<
     return
   }
   const oldKey = sessionKey(pending.from)
-  const isRestored = await restoreFrom($, oldKey)
+  const isRestored = await restoreFrom($, oldKey, true)
   if (isRestored) await $.store.delete(oldKey).catch(() => undefined)
+  // Only a queue that goes on after its own /clear has an open gate here. From a fallback, the person's submission is
+  // on its way in, so the queue waits for that turn's Stop, or for the timer.
+  if (isTimer) scheduleDrain($)
 }
 
 const armSwitchTimer = ($: EngineInterface): void => {
@@ -243,6 +253,8 @@ const sendPrompt = ($: EngineInterface, batch: QueueItem[]): Promise<void> =>
     },
   )
 
+const holds = (state: QueueState, id: string): boolean => state.items.some(x => x.id === id)
+
 // A command's turn, if it starts one, ends at a Stop as a prompt's does. A command that starts none has no Stop
 // coming, so the drain goes on when it resolves; a refused command pauses the queue. The prompt.submit hook has
 // already marked a command that started a turn, and it can run before this resolve, so the mark is read here.
@@ -252,11 +264,12 @@ const runCommand = async ($: EngineInterface, item: QueueItem): Promise<void> =>
     await $.command.run({ command, args })
   } catch {
     void $.ui.toast('The queued command could not run. The queue is paused.')
-    await modify($, s => markCommandFailed(s, item.id))
+    await modify($, s => (holds(s, item.id) ? markCommandFailed(s, item.id) : undefined))
     return
   }
 
-  await modify($, s => markCommandDone(s, item.id))
+  // A /clear that ran is no longer in the new session's queue, whose gate may already belong to the next message.
+  await modify($, s => (holds(s, item.id) ? markCommandDone(s, item.id) : undefined))
   // A drain while the send was still waiting found the gate closed, so it runs again now.
   scheduleDrain($)
 }

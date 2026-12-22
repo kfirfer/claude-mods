@@ -1,5 +1,7 @@
 # Queue for Claude Code
 
+> A fork of [kraevski/claude-mods](https://github.com/kraevski/claude-mods). A `/clear` sent by the queue no longer pauses the queue or gets listed again: the messages behind it go on in the new conversation.
+
 **Send a message after Claude finishes what it is doing.**
 
 A message you type while Claude is working goes into the turn that is running. `/queue <message>` holds the message instead and sends it only when Claude is done, including any subagents and background tasks still working. You can line up the next step, or several, while a long task runs.
@@ -27,7 +29,7 @@ While Claude works and nothing is queued, the band is just the message field:
 At the prompt of a terminal session:
 
 ```text
-/plugin install queue --marketplace kraevski/claude-mods
+/plugin install queue --marketplace kfirfer/claude-mods
 ```
 
 Answer `y` to add the marketplace, then pick a scope. The mod is active at once, with no restart.
@@ -35,10 +37,10 @@ Answer `y` to add the marketplace, then pick a scope. The mod is active at once,
 From a shell:
 
 ```sh
-claude plugin install queue --marketplace kraevski/claude-mods
+claude plugin install queue --marketplace kfirfer/claude-mods
 ```
 
-In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `kraevski/claude-mods`, then Add plugin.
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `kfirfer/claude-mods`, then Add plugin.
 
 ## Use
 
@@ -97,7 +99,7 @@ The queue pauses when:
 - a turn ends on an API error or a refusal, and something is queued;
 - a queued command fails to run;
 - a message could not be sent, or Claude Code did not take it (the message stays queued, and a toast says why);
-- a restart or `/clear` brings messages back (see How it works);
+- a restart or a `/clear` you typed brings messages back (see How it works);
 - you run `/queue pause`.
 
 The band says why, and shows **Resume** while paused. `/queue resume` or **Resume** continues. Emptying the queue ends a pause from an interrupt, an error, a refusal, a failed command, a message Claude Code did not take, or a restore. It does not end a `/queue pause`.
@@ -110,7 +112,7 @@ A queued message goes out only when Claude is completely finished: the main turn
 - One message is sent per Stop, in order. The next one waits for the Stop that ends the turn of the one before.
 - A message is marked as sending before it goes out, so it cannot be sent twice.
 - If the send fails, a toast says "The queued message could not be sent. The queue is paused." The message stays in the queue, flagged as possibly sent, and the queue pauses. Resume sends it again; `rm` drops it.
-- The queue is saved after each change, under the session's id. After `claude --resume` or `claude --continue` of the same conversation, or `/clear` in the same window, the waiting messages come back paused. A message that was mid-send is flagged "may have been sent". Saved queues not written for 7 days are dropped.
+- The queue is saved after each change, under the session's id. After `claude --resume` or `claude --continue` of the same conversation, or `/clear` in the same window, the waiting messages come back paused. A `/clear` the queue sent itself does not pause it: the messages behind it go on in the new conversation. A message that was mid-send is flagged "may have been sent". Saved queues not written for 7 days are dropped.
 - A brand-new `claude` starts with an empty queue.
 - `/reload-plugins` keeps the live queue as it is.
 
